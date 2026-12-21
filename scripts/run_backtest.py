@@ -65,6 +65,7 @@ VARIANTS: dict[str, dict[str, str]] = {
     "N4_N2_monthly": {**_NEW, "_freq": "M"},
     "N5_core50_plus_N2": {**_NEW, "SP500_CORE_WEIGHT": "0.50"},
     "N6_core70_plus_N2": {**_NEW, "SP500_CORE_WEIGHT": "0.70"},
+    "Z_check_index_fund_only": {**_NEW, "SP500_CORE_WEIGHT": "1.0"},  # sanity check: should track SPY
 }
 LEFT_INDEX_SECTOR = "Left the index (sector unknown)"
 

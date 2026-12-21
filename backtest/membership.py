@@ -34,8 +34,10 @@ def parse_changes_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
         cols = [" ".join(str(c) for c in col) if isinstance(col, tuple) else str(col) for col in tbl.columns]
         low = [c.lower() for c in cols]
         date_i = next((i for i, c in enumerate(low) if "date" in c), None)
-        add_i = next((i for i, c in enumerate(low) if "added" in c and "ticker" in c), None)
-        rem_i = next((i for i, c in enumerate(low) if "removed" in c and "ticker" in c), None)
+        add_i = next((i for i, c in enumerate(low) if "added" in c and ("ticker" in c or "symbol" in c)),
+                     next((i for i, c in enumerate(low) if "added" in c), None))
+        rem_i = next((i for i, c in enumerate(low) if "removed" in c and ("ticker" in c or "symbol" in c)),
+                     next((i for i, c in enumerate(low) if "removed" in c), None))
         if None in (date_i, add_i, rem_i):
             continue
         out = pd.DataFrame({
@@ -46,7 +48,8 @@ def parse_changes_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
         for c in ("added", "removed"):
             out[c] = pd.Series([_ticker(v) for v in out[c]], index=out.index, dtype=object)
         return out.sort_values("date").reset_index(drop=True)
-    raise ValueError("no S&P 500 changes table found")
+    headers = [[" ".join(map(str, c)) if isinstance(c, tuple) else str(c) for c in tbl.columns][:8] for tbl in tables[:6]]
+    raise ValueError(f"no S&P 500 changes table found; table headers seen: {headers}")
 
 
 def fetch_changes() -> pd.DataFrame:

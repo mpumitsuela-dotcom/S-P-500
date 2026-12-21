@@ -193,3 +193,15 @@ def test_backtest_membership_limits_buys(monkeypatch):
                               membership=lambda d: allowed)
     bought = {o["symbol"] for r in res.rebalance_log for o in r["orders"] if o["side"] == "buy"}
     assert bought and bought <= allowed
+
+
+def test_small_positions_still_open_and_close():
+    """With a 70% index-fund core each stock is about 1% of the account, under the 1.5%
+    minimum drift; new and dropped names must still trade, small resizes must not."""
+    from execution.broker_base import Position
+    from execution.rebalancer import compute_rebalance_orders
+    target = pd.DataFrame({"symbol": ["NEW", "HELD"], "target_weight": [0.01, 0.011]})
+    positions = {"HELD": Position("HELD", 10, 100.0, 100.0), "GONE": Position("GONE", 10, 100.0, 100.0)}
+    prices = pd.Series({"NEW": 100.0, "HELD": 100.0, "GONE": 100.0})
+    orders = {o.symbol: o.side for o in compute_rebalance_orders(target, positions, 100_000, prices, max_turnover=1.0)}
+    assert orders == {"NEW": "buy", "GONE": "sell"}
