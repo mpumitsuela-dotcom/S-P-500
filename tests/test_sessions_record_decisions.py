@@ -317,3 +317,17 @@ def test_afternoon_never_stop_losses_the_core_fund(market, monkeypatch):
         [{"symbol": "SPY", "headline_count": 9, "sentiment_score": -9, "flagged_negative": True, "top_headlines": []}]))
     assert run_afternoon.main() == 0
     assert not broker.orders
+
+
+def test_failed_rebalance_date_write_does_not_crash_the_session(market, monkeypatch):
+    _strategy(monkeypatch, rebalance_cadence="weekly")
+    broker = FakeBroker()
+    monkeypatch.setattr(run_morning, "AlpacaBroker", lambda: broker)
+
+    def boom(day):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cadence, "write_last_rebalance", boom)
+    assert run_morning.main() == 0
+    assert broker.orders
+    assert not run_morning.KILL_SWITCH_FILE.exists()

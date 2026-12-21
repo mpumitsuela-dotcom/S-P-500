@@ -276,7 +276,8 @@ def main() -> int:
                 "Portfolio was already close to the research-ranked target; no position drifted enough to trade.",
                 equity=account_equity, target=target_summary, excluded_unresearched=unresearched,
             )
-            cadence.write_last_rebalance(today)
+            # A failed write only means the next morning rebalances again; never crash (and kill-switch) over it.
+            _record_safely(logger, cadence.write_last_rebalance, today)
         else:
             # Rationale for every order, before execution, so it's logged even if a later order in the batch errors.
             for o in orders:
@@ -305,7 +306,8 @@ def main() -> int:
                 logger, decisions.record_session, "AM", "completed", f"{len(results)} order(s) placed",
                 equity=account_equity, target=target_summary, excluded_unresearched=unresearched,
             )
-            cadence.write_last_rebalance(today)
+            # A failed write only means the next morning rebalances again; never crash (and kill-switch) over it.
+            _record_safely(logger, cadence.write_last_rebalance, today)
 
         logger.info("=== AM session complete ===")
         return 0
