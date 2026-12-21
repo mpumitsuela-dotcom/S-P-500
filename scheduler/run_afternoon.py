@@ -129,9 +129,12 @@ def main() -> int:
         planned: list[PlannedOrder] = []
         moves: dict[str, float] = {}
         stopped: set[str] = set()
+        core = STRATEGY.core_etf_symbol if STRATEGY.core_etf_weight > 0 else None
         for sym, pos in current_positions.items():
             intraday_move = (latest_quotes.get(sym, pos.current_price) / pos.avg_entry_price) - 1.0
             moves[sym] = intraday_move
+            if sym == core:
+                continue  # the index-fund core is never stop-lossed or news-trimmed
             if (STRATEGY.stop_loss_pct > 0 and intraday_move <= -STRATEGY.stop_loss_pct and pos.qty > 0
                     and pos.market_value >= STRATEGY.min_stop_check_dollars):
                 stopped.add(sym)

@@ -99,6 +99,23 @@ class StrategyConfig:
     # trips seen in the trial (UNP, SPG, WELL, TRV...). 0 = off (old behaviour).
     rank_buffer: int = int(os.environ.get("SP500_RANK_BUFFER", "10"))
     cash_buffer: float = float(os.environ.get("SP500_CASH_BUFFER", "0.02"))
+    # How the chosen names are weighted (21 Dec review). "score" (the original):
+    # weight = score minus the lowest chosen score, so the 20th name gets almost
+    # nothing and every small score change trims or tops up the top names, which
+    # drove much of the daily churn. "equal": 1/N each. "inverse_vol": steadier
+    # names get more, so a few 60-100%/yr volatility names can't dominate the book.
+    weighting_scheme: str = os.environ.get("SP500_WEIGHTING", "score").strip().lower()
+    # How often the morning session does a full research-ranked rebalance.
+    # "daily" (the original) or "weekly" (first session of each week; the other
+    # mornings, and every afternoon risk check, still run). Trading costs and
+    # one-day round trips scale with how often the book is re-ranked.
+    rebalance_cadence: str = os.environ.get("SP500_REBALANCE_CADENCE", "daily").strip().lower()
+    # Core-satellite: hold this share of the invested money in one S&P 500 index
+    # fund (core_etf_symbol) and run the stock picker on the rest. 0 = off (the
+    # original all-stock book). The core is never stop-lossed, news-trimmed or
+    # vol-scaled; it only moves at the morning rebalance.
+    core_etf_symbol: str = os.environ.get("SP500_CORE_ETF", "SPY").strip().upper()
+    core_etf_weight: float = float(os.environ.get("SP500_CORE_WEIGHT", "0"))
 
     # Risk
     # Halts the sessions when equity is this far below its recent peak. 7 Nov: the
