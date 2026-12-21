@@ -124,6 +124,7 @@ def test_afternoon_trim_records_move_and_news(market, monkeypatch):
 
 def test_stop_loss_sells_whole_position_without_bad_news(market, monkeypatch):
     tmp_path, symbols, _, quotes = market
+    _strategy(monkeypatch, stop_loss_pct=0.12)  # the stop is off by default since 21 Dec
     sym, ok = symbols[0], symbols[1]
     q = quotes.set_index("symbol")["price"]
     broker = FakeBroker({

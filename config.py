@@ -97,38 +97,44 @@ class StrategyConfig:
     # Rebalance band (22 Oct): a stock already held stays in the target while it
     # ranks within num_positions + rank_buffer. Cuts the one-to-three-day round
     # trips seen in the trial (UNP, SPG, WELL, TRV...). 0 = off (old behaviour).
-    rank_buffer: int = int(os.environ.get("SP500_RANK_BUFFER", "10"))
+    rank_buffer: int = int(os.environ.get("SP500_RANK_BUFFER", "20"))
     cash_buffer: float = float(os.environ.get("SP500_CASH_BUFFER", "0.02"))
     # How the chosen names are weighted (21 Dec review). "score" (the original):
     # weight = score minus the lowest chosen score, so the 20th name gets almost
     # nothing and every small score change trims or tops up the top names, which
     # drove much of the daily churn. "equal": 1/N each. "inverse_vol": steadier
     # names get more, so a few 60-100%/yr volatility names can't dominate the book.
-    weighting_scheme: str = os.environ.get("SP500_WEIGHTING", "score").strip().lower()
+    weighting_scheme: str = os.environ.get("SP500_WEIGHTING", "equal").strip().lower()
     # How often the morning session does a full research-ranked rebalance.
     # "daily" (the original) or "weekly" (first session of each week; the other
     # mornings, and every afternoon risk check, still run). Trading costs and
     # one-day round trips scale with how often the book is re-ranked.
-    rebalance_cadence: str = os.environ.get("SP500_REBALANCE_CADENCE", "daily").strip().lower()
+    rebalance_cadence: str = os.environ.get("SP500_REBALANCE_CADENCE", "weekly").strip().lower()
     # Core-satellite: hold this share of the invested money in one S&P 500 index
     # fund (core_etf_symbol) and run the stock picker on the rest. 0 = off (the
     # original all-stock book). The core is never stop-lossed, news-trimmed or
     # vol-scaled; it only moves at the morning rebalance.
     core_etf_symbol: str = os.environ.get("SP500_CORE_ETF", "SPY").strip().upper()
-    core_etf_weight: float = float(os.environ.get("SP500_CORE_WEIGHT", "0"))
+    core_etf_weight: float = float(os.environ.get("SP500_CORE_WEIGHT", "0.50"))
 
     # Risk
     # Halts the sessions when equity is this far below its recent peak. 7 Nov: the
     # owner raised it from 6% to 12% after the 6 Nov halt (account 8.6% below its high).
     max_daily_drawdown_halt: float = float(os.environ.get("SP500_MAX_DAILY_DD_HALT", "0.12"))
     max_position_daily_move_sanity: float = float(os.environ.get("SP500_PRICE_SANITY_PCT", "0.35"))
-    target_annual_vol: float = float(os.environ.get("SP500_TARGET_VOL", "0.15"))
+    # 21 Dec review: 0 = off (default). The 20% target held the book 55-65% invested from
+    # 9 Dec on, and volatility-managed portfolios don't beat unmanaged ones out of sample
+    # (Cederburg et al. 2020); the index-fund core now does the risk-damping instead.
+    target_annual_vol: float = float(os.environ.get("SP500_TARGET_VOL", "0"))
     # Stop-loss (owner's choice, 28 Sep): the PM check sells the whole position
     # once it is this far below its purchase price, whatever the news says, and
     # the AM rebalance won't buy it back for stop_loss_cooldown_days.
     # 17 Oct: widened from 10% to 12% - five stop-outs in the first 15 days
     # (one inside 3 days of the buy) look like whipsaw for a momentum-tilted book.
-    stop_loss_pct: float = float(os.environ.get("SP500_STOP_LOSS", "0.12"))
+    # 21 Dec review: 0 = off (default). In the point-in-time backtest the stop lowered
+    # returns (live settings +94% with it vs +102% without; N2 +64% vs +59%), and 16 live
+    # stop sales re-bought several names higher (MU, LITE, BE). Set e.g. 0.12 to restore.
+    stop_loss_pct: float = float(os.environ.get("SP500_STOP_LOSS", "0"))
     stop_loss_cooldown_days: int = int(os.environ.get("SP500_STOP_LOSS_COOLDOWN_DAYS", "7"))
     # Holdings worth less than this are not stop-loss checked: the trial sold
     # $7-$40 leftovers (BE, VRT, ECHO), which adds orders and no protection.
@@ -142,7 +148,9 @@ class StrategyConfig:
     # it only acts on guard breaches or material overnight news, to avoid
     # bleeding out edge in transaction costs. See scheduler/run_afternoon.py.
     min_rebalance_drift: float = float(os.environ.get("SP500_MIN_REBALANCE_DRIFT", "0.015"))
-    max_turnover_per_rebalance: float = float(os.environ.get("SP500_MAX_TURNOVER", "0.35"))
+    # 21 Dec review: with one rebalance a week the cap is 100% (a full weekly rebalance, as
+    # backtested); the 35% cap was for daily rebalancing.
+    max_turnover_per_rebalance: float = float(os.environ.get("SP500_MAX_TURNOVER", "1.0"))
 
     # Costs assumed in backtests (Alpaca is commission-free, but spread/slippage are not)
     assumed_slippage_bps: float = float(os.environ.get("SP500_SLIPPAGE_BPS", "5"))

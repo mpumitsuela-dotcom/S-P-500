@@ -29,7 +29,7 @@ def apply_vol_target(weights: pd.Series, realized_annual_vol: float) -> pd.Serie
     is already at/below target, weights are left as-is (or floor-scaled
     up to a max of 1.0x, meaning "don't add leverage").
     """
-    if realized_annual_vol <= 0:
+    if realized_annual_vol <= 0 or STRATEGY.target_annual_vol <= 0:  # target 0 = overlay off
         return weights
     scale = min(STRATEGY.target_annual_vol / realized_annual_vol, 1.0)
     scale = max(scale, 0.25)  # never scale below 25% invested purely on vol-targeting grounds

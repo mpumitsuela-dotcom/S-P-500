@@ -174,7 +174,7 @@ def test_backtest_holds_the_core_fund(monkeypatch):
 
 def test_backtest_stop_loss_sells_and_blocks_rebuy(monkeypatch):
     prices, sm, spy = _synthetic()
-    _with(monkeypatch, num_positions=30, max_position_weight=0.10, target_annual_vol=9.0,
+    _with(monkeypatch, num_positions=30, max_position_weight=0.10, target_annual_vol=9.0, core_etf_weight=0.0,
           weighting_scheme="equal", stop_loss_pct=0.12, stop_loss_cooldown_days=7, rank_buffer=0)
     res = engine.run_backtest(prices, sm, spy, warmup_days=260, freq="D", max_turnover=1.0, simulate_stop_loss=True)
     stops = [s for s in res.stop_log if s["symbol"] == "S0"]
@@ -187,7 +187,7 @@ def test_backtest_stop_loss_sells_and_blocks_rebuy(monkeypatch):
 
 def test_backtest_membership_limits_buys(monkeypatch):
     prices, sm, spy = _synthetic()
-    _with(monkeypatch, num_positions=5, target_annual_vol=9.0, weighting_scheme="equal")
+    _with(monkeypatch, num_positions=5, target_annual_vol=9.0, weighting_scheme="equal", core_etf_weight=0.0)
     allowed = {"S1", "S2", "S3", "S4", "S5", "S6"}
     res = engine.run_backtest(prices, sm, spy, warmup_days=260, freq="W", max_turnover=1.0,
                               membership=lambda d: allowed)
@@ -213,3 +213,17 @@ def test_date_added_fallback_excludes_later_joiners():
     ch = changes_from_date_added([tbl])
     m = Membership({"OLD", "NEWER"}, ch)
     assert m("2024-06-01") == {"OLD"} and m("2025-01-01") == {"OLD", "NEWER"}
+
+
+def test_defaults_are_the_reviewed_settings():
+    s = config.StrategyConfig()
+    assert (s.weighting_scheme, s.rebalance_cadence, s.core_etf_symbol) == ("equal", "weekly", "SPY")
+    assert s.core_etf_weight == 0.5 and s.target_annual_vol == 0 and s.stop_loss_pct == 0
+    assert s.num_positions == 20 and s.rank_buffer == 20 and s.max_turnover_per_rebalance == 1.0
+
+
+def test_vol_target_zero_means_off(monkeypatch):
+    import portfolio.risk as risk
+    monkeypatch.setattr(risk, "STRATEGY", replace(config.STRATEGY, target_annual_vol=0.0))
+    w = pd.Series({"A": 0.5, "B": 0.48})
+    assert risk.apply_vol_target(w, 0.40).equals(w)
