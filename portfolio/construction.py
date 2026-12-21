@@ -12,6 +12,7 @@ and a solver dependency this build deliberately avoids for transparency).
 """
 from __future__ import annotations
 
+import numpy as np
 import pandas as pd
 
 from config import STRATEGY
@@ -35,7 +36,23 @@ def select_top_names(
     return scores.loc[[s for s in scores.index if s in chosen]].copy()
 
 
-def _initial_weights(selected: pd.DataFrame) -> pd.Series:
+def annualized_vols(prices: pd.DataFrame, lookback_days: int = 126) -> pd.Series:
+    """Annualized daily-return volatility per symbol over the trailing window (for inverse-vol weights)."""
+    pivot = prices.pivot(index="date", columns="symbol", values="close").sort_index().tail(lookback_days + 1)
+    vol = pivot.pct_change().std() * np.sqrt(252)
+    return vol.replace([np.inf, -np.inf], np.nan).dropna()
+
+
+def _initial_weights(selected: pd.DataFrame, scheme: str | None = None, vols: pd.Series | None = None) -> pd.Series:
+    scheme = (scheme or STRATEGY.weighting_scheme).lower()
+    if scheme == "equal":
+        return pd.Series(1.0 / len(selected), index=selected.index)
+    if scheme == "inverse_vol" and vols is not None:
+        v = vols.reindex(selected.index)
+        v = v.fillna(v.median() if v.notna().any() else 1.0).clip(lower=0.05)
+        raw = 1.0 / v
+        return raw / raw.sum()
+    # "score" (original): proportional to score above the lowest chosen score
     raw = selected["combined_score"] - selected["combined_score"].min() + 0.01  # keep strictly positive
     return raw / raw.sum()
 
@@ -93,7 +110,11 @@ def cap_and_redistribute(
 
 
 def build_target_portfolio(
-    scores: pd.DataFrame, sector_map: dict[str, str], num_positions: int | None = None, held: set[str] | None = None
+    scores: pd.DataFrame,
+    sector_map: dict[str, str],
+    num_positions: int | None = None,
+    held: set[str] | None = None,
+    vols: pd.Series | None = None,
 ) -> pd.DataFrame:
     """
     Returns a DataFrame [symbol, sector, combined_score, target_weight]
@@ -101,7 +122,7 @@ def build_target_portfolio(
     STRATEGY.cash_buffer uninvested.
     """
     selected = select_top_names(scores, num_positions, held)
-    raw_weights = _initial_weights(selected)
+    raw_weights = _initial_weights(selected, vols=vols)
     capped = cap_and_redistribute(raw_weights, sector_map)
     investable = 1.0 - STRATEGY.cash_buffer
     final_weights = capped * investable
@@ -110,3 +131,24 @@ def build_target_portfolio(
     out.index = out.index.rename("symbol")  # scores may arrive with an unnamed or differently-named index
     out["target_weight"] = final_weights
     return out.reset_index()[["symbol", "sector", "combined_score", "target_weight"]]
+
+
+CORE_SECTOR = "Index fund (core)"
+
+
+def add_core_holding(target: pd.DataFrame, symbol: str | None = None, weight: float | None = None) -> pd.DataFrame:
+    """Core-satellite: scale the stock weights by (1 - weight) and add one index-fund row
+    holding `weight` of the investable money. weight <= 0 returns the target unchanged.
+    Call it after any volatility scaling of the stock book, so the core is never scaled."""
+    symbol = (symbol or STRATEGY.core_etf_symbol).upper()
+    weight = STRATEGY.core_etf_weight if weight is None else weight
+    if weight <= 0:
+        return target
+    weight = min(weight, 1.0)
+    out = target[target["symbol"] != symbol].copy()
+    out["target_weight"] = out["target_weight"] * (1.0 - weight)
+    core = pd.DataFrame([{
+        "symbol": symbol, "sector": CORE_SECTOR, "combined_score": float("nan"),
+        "target_weight": weight * (1.0 - STRATEGY.cash_buffer),
+    }])
+    return pd.concat([out, core], ignore_index=True)

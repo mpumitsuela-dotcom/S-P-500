@@ -8,7 +8,10 @@ import pytest
 
 import scheduler.run_afternoon as run_afternoon
 import scheduler.run_morning as run_morning
+from dataclasses import replace
+
 from execution import decisions
+from portfolio import cadence, construction
 from execution.broker_base import Order, Position
 from execution.guards import GuardResult
 from scripts.demo_backtest import make_synthetic_universe
@@ -59,6 +62,7 @@ def market(tmp_path, monkeypatch):
     ])
 
     monkeypatch.setattr(decisions, "DECISIONS_FILE", tmp_path / "decisions.jsonl")
+    monkeypatch.setattr(cadence, "LAST_REBALANCE_FILE", tmp_path / "last_rebalance_date.txt")
     for mod in (run_morning, run_afternoon):
         monkeypatch.setattr(mod, "setup_logging", lambda name: __import__("logging").getLogger("test"))
         monkeypatch.setattr(mod, "get_or_init_trial_start", lambda today: today)
@@ -120,6 +124,7 @@ def test_afternoon_trim_records_move_and_news(market, monkeypatch):
 
 def test_stop_loss_sells_whole_position_without_bad_news(market, monkeypatch):
     tmp_path, symbols, _, quotes = market
+    _strategy(monkeypatch, stop_loss_pct=0.12)  # the stop is off by default since 21 Dec
     sym, ok = symbols[0], symbols[1]
     q = quotes.set_index("symbol")["price"]
     broker = FakeBroker({
@@ -259,3 +264,70 @@ def test_news_trim_ignores_dust_positions(market, monkeypatch):
     assert run_afternoon.main() == 0
     trades = [r for r in _records(tmp_path) if r["type"] == "trade"]
     assert trades == []
+
+
+def _strategy(monkeypatch, **kw):
+    s = replace(run_morning.STRATEGY, **kw)
+    import execution.rebalancer as rebalancer
+    import portfolio.risk as risk
+    for mod in (run_morning, run_afternoon, cadence, construction, rebalancer, risk):
+        monkeypatch.setattr(mod, "STRATEGY", s)
+    return s
+
+
+def test_weekly_cadence_skips_the_second_morning_of_the_week(market, monkeypatch):
+    tmp_path, _, _, _ = market
+    _strategy(monkeypatch, rebalance_cadence="weekly")
+    broker = FakeBroker()
+    monkeypatch.setattr(run_morning, "AlpacaBroker", lambda: broker)
+    assert run_morning.main() == 0  # first session of the week: full rebalance
+    first = len(broker.orders)
+    assert first and cadence.read_last_rebalance() == date.today()
+    monkeypatch.setattr(run_morning, "load_universe", lambda: pytest.fail("should not fetch data on a skip day"))
+    assert run_morning.main() == 0  # same week again: no rebalance
+    assert len(broker.orders) == first
+    session = [r for r in _records(tmp_path) if r["type"] == "session"][-1]
+    assert session["outcome"] == "no_trades" and "Weekly rebalance" in session["detail"]
+
+
+def test_core_fund_is_bought_and_explained(market, monkeypatch):
+    tmp_path, symbols, _, quotes = market
+    _strategy(monkeypatch, core_etf_weight=0.5, core_etf_symbol="SPY", weighting_scheme="inverse_vol",
+              target_annual_vol=9.0, max_turnover_per_rebalance=1.0)
+    spy_quote = pd.DataFrame({"symbol": ["SPY"], "price": [600.0]})
+    allq = pd.concat([quotes, spy_quote], ignore_index=True)
+    monkeypatch.setattr(run_morning, "get_latest_quotes", lambda syms: allq[allq["symbol"].isin(syms)])
+    broker = FakeBroker()
+    monkeypatch.setattr(run_morning, "AlpacaBroker", lambda: broker)
+    assert run_morning.main() == 0
+    spy = [o for o in broker.orders if o[0] == "SPY"]
+    assert spy and spy[0][2] == "buy"
+    assert spy[0][1] * 600.0 == pytest.approx(100_000 * 0.5 * 0.98, rel=0.02)
+    rec = [r for r in _records(tmp_path) if r["type"] == "trade" and r["symbol"] == "SPY"][0]
+    assert "core index fund" in rec["reason"]
+
+
+def test_afternoon_never_stop_losses_the_core_fund(market, monkeypatch):
+    tmp_path, symbols, _, quotes = market
+    _strategy(monkeypatch, core_etf_weight=0.5, core_etf_symbol="SPY")
+    broker = FakeBroker({"SPY": Position("SPY", 10, 700.0, 600.0)})  # 14% below cost
+    monkeypatch.setattr(run_afternoon, "AlpacaBroker", lambda: broker)
+    monkeypatch.setattr(run_afternoon, "get_latest_quotes", lambda syms: pd.DataFrame({"symbol": ["SPY"], "price": [600.0]}))
+    monkeypatch.setattr(run_afternoon, "get_news_sentiment_frame", lambda syms: pd.DataFrame(
+        [{"symbol": "SPY", "headline_count": 9, "sentiment_score": -9, "flagged_negative": True, "top_headlines": []}]))
+    assert run_afternoon.main() == 0
+    assert not broker.orders
+
+
+def test_failed_rebalance_date_write_does_not_crash_the_session(market, monkeypatch):
+    _strategy(monkeypatch, rebalance_cadence="weekly")
+    broker = FakeBroker()
+    monkeypatch.setattr(run_morning, "AlpacaBroker", lambda: broker)
+
+    def boom(day):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(cadence, "write_last_rebalance", boom)
+    assert run_morning.main() == 0
+    assert broker.orders
+    assert not run_morning.KILL_SWITCH_FILE.exists()

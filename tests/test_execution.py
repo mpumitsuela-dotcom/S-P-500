@@ -44,13 +44,14 @@ def test_compute_rebalance_orders_generates_buys_from_flat():
 
 
 def test_compute_rebalance_orders_respects_turnover_cap():
-    # Default max_turnover (0.35) should throttle a from-flat buy of an 0.8-weight
-    # target book rather than deploying it all in one session - by design, this
-    # caps how much the book can change in a single rebalance.
+    # A 0.35 max_turnover should throttle a from-flat buy of an 0.8-weight target
+    # book rather than deploying it all in one session - by design, this caps how
+    # much the book can change in a single rebalance. (The default is now 1.0: one
+    # full rebalance a week.)
     target = pd.DataFrame({"symbol": ["AAA", "BBB"], "target_weight": [0.5, 0.3]})
     orders = compute_rebalance_orders(
         target, current_positions={}, account_equity=10_000,
-        latest_prices=pd.Series({"AAA": 100.0, "BBB": 50.0}),
+        latest_prices=pd.Series({"AAA": 100.0, "BBB": 50.0}), max_turnover=0.35,
     )
     total_dollars = sum(o.qty * (100.0 if o.symbol == "AAA" else 50.0) for o in orders)
     assert total_dollars <= 0.35 * 10_000 + 1e-6

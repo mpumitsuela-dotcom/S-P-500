@@ -64,7 +64,12 @@ def compute_rebalance_orders(
         }
     )
 
-    material = drift[drift.abs() >= min_drift]
+    # A drift is worth trading if it is at least min_drift of the account, or if it is at
+    # least half of the position itself (so opening or closing a small position still
+    # happens: with an index-fund core, each stock can be under 1.5% of the account).
+    size = pd.Series({s: max(abs(target_weight.get(s, 0.0) if target_weight is not None else 0.0),
+                             abs(current_weight.get(s, 0.0))) for s in all_symbols})
+    material = drift[(drift.abs() >= min_drift) | ((drift.abs() >= 0.5 * size) & (drift.abs() > 1e-6))]
     turnover_used = 0.0
     orders: list[PlannedOrder] = []
 

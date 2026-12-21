@@ -38,9 +38,17 @@ def _get(url: str, params: dict) -> dict:
     return resp.json()
 
 
-def get_daily_bars(symbols: list[str], start: date, end: date, feed: str = "iex") -> pd.DataFrame:
+def get_daily_bars(
+    symbols: list[str], start: date, end: date, feed: str = "iex", adjustment: str = "all"
+) -> pd.DataFrame:
     """
     Fetch daily OHLCV bars for a list of symbols between [start, end].
+
+    adjustment: Alpaca's default is "raw" (no adjustment), which makes a stock
+    split look like a 50-95% crash: it wrecks the 12-month momentum score and
+    the volatility score of every name that split in the last year, and in a
+    backtest it marks a held position down by the split ratio. "all" adjusts
+    for splits, dividends and spin-offs, so returns are total returns.
     Returns a long DataFrame: columns [symbol, date, open, high, low, close, volume].
     Batches symbols (Alpaca allows multi-symbol requests) and paginates via next_page_token.
     """
@@ -51,7 +59,7 @@ def get_daily_bars(symbols: list[str], start: date, end: date, feed: str = "iex"
     batch_size = 200  # Alpaca supports many symbols per request; keep batches modest for URL length
     for i in range(0, len(symbols), batch_size):
         batch = symbols[i : i + batch_size]
-        cache_key = f"{','.join(sorted(batch))}|{start}|{end}|{feed}"
+        cache_key = f"{','.join(sorted(batch))}|{start}|{end}|{feed}|{adjustment}"
 
         def fetch(batch=batch):
             rows: list[dict] = []
@@ -63,6 +71,7 @@ def get_daily_bars(symbols: list[str], start: date, end: date, feed: str = "iex"
                     "start": f"{start}T00:00:00Z",
                     "end": f"{end}T00:00:00Z",
                     "feed": feed,
+                    "adjustment": adjustment,
                     "limit": 10000,
                 }
                 if page_token:

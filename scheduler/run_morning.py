@@ -62,7 +62,8 @@ from execution.rebalancer import compute_rebalance_orders, execute_orders
 from execution.reporting import write_trial_report
 from execution.trade_log import TradeLogEntry, record_trades
 from execution.trial import get_or_init_trial_start, get_or_init_trial_start_equity
-from portfolio.construction import build_target_portfolio
+from portfolio import cadence
+from portfolio.construction import add_core_holding, annualized_vols, build_target_portfolio
 from portfolio.risk import apply_vol_target, estimate_portfolio_volatility
 from research.signals import compute_combined_scores
 from scheduler.common import lookback_window, load_universe, setup_logging
@@ -187,6 +188,14 @@ def main() -> int:
             ]
         )
 
+        last_rebalance = cadence.read_last_rebalance()
+        if not cadence.is_rebalance_day(today, last_rebalance):
+            detail = (f"Weekly rebalance: the book was last re-ranked and rebalanced on {last_rebalance}; the next full "
+                      "rebalance is the first morning session of next week. The afternoon risk check still runs today.")
+            logger.info(detail)
+            _record_safely(logger, decisions.record_session, "AM", "no_trades", detail)
+            return 0
+
         constituents, sector_map = load_universe()
         symbols = constituents["symbol"].tolist()
 
@@ -201,7 +210,9 @@ def main() -> int:
         prices = get_daily_bars(symbols, start, end)
         fundamentals = get_fundamentals(symbols)
         research = get_research_frame(symbols)
-        latest_quotes = get_latest_quotes(symbols).set_index("symbol")["price"]
+        core = STRATEGY.core_etf_symbol if STRATEGY.core_etf_weight > 0 else None
+        quote_symbols = symbols + ([core] if core and core not in symbols else [])
+        latest_quotes = get_latest_quotes(quote_symbols).set_index("symbol")["price"]
         equity_curve = broker.get_portfolio_history()
 
         run_all_guards(
@@ -227,11 +238,18 @@ def main() -> int:
             logger.info("Not buying back (recent stop-loss): %s", sorted(cooldown))
             scores = scores[~scores.index.isin(cooldown)]
 
-        target = build_target_portfolio(scores, sector_map, held=set(current_positions))
+        held_stocks = set(current_positions) - ({core} if core else set())
+        vols = annualized_vols(prices) if STRATEGY.weighting_scheme == "inverse_vol" else None
+        target = build_target_portfolio(scores, sector_map, held=held_stocks, vols=vols)
         weights_series = target.set_index("symbol")["target_weight"]
         realized_vol = estimate_portfolio_volatility(prices, weights_series)
         scaled_weights = apply_vol_target(weights_series, realized_vol)
         target = target.assign(target_weight=target["symbol"].map(scaled_weights))
+        if core:
+            if core in latest_quotes.index:
+                target = add_core_holding(target, core, STRATEGY.core_etf_weight)
+            else:
+                logger.warning("No quote for the core fund %s - the core is left as it is this morning.", core)
 
         sizing_equity = account_equity
         if STRATEGY.capital_budget > 0:
@@ -258,10 +276,16 @@ def main() -> int:
                 "Portfolio was already close to the research-ranked target; no position drifted enough to trade.",
                 equity=account_equity, target=target_summary, excluded_unresearched=unresearched,
             )
+            # A failed write only means the next morning rebalances again; never crash (and kill-switch) over it.
+            _record_safely(logger, cadence.write_last_rebalance, today)
         else:
             # Rationale for every order, before execution, so it's logged even if a later order in the batch errors.
             for o in orders:
-                o.reason = explain_rebalance_decision(o.symbol, o.side, scores, research)
+                if core and o.symbol == core:
+                    o.reason = (f"core index fund: keeps {STRATEGY.core_etf_weight:.0%} of the invested money in the "
+                                f"whole S&P 500, so the stock picks only decide the rest")
+                else:
+                    o.reason = explain_rebalance_decision(o.symbol, o.side, scores, research)
 
             results = execute_orders(broker, orders, quotes=latest_quotes, limit_buffer=STRATEGY.limit_order_buffer)
             for r in results:
@@ -282,6 +306,8 @@ def main() -> int:
                 logger, decisions.record_session, "AM", "completed", f"{len(results)} order(s) placed",
                 equity=account_equity, target=target_summary, excluded_unresearched=unresearched,
             )
+            # A failed write only means the next morning rebalances again; never crash (and kill-switch) over it.
+            _record_safely(logger, cadence.write_last_rebalance, today)
 
         logger.info("=== AM session complete ===")
         return 0
