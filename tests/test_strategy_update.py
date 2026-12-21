@@ -205,3 +205,11 @@ def test_small_positions_still_open_and_close():
     prices = pd.Series({"NEW": 100.0, "HELD": 100.0, "GONE": 100.0})
     orders = {o.symbol: o.side for o in compute_rebalance_orders(target, positions, 100_000, prices, max_turnover=1.0)}
     assert orders == {"NEW": "buy", "GONE": "sell"}
+
+
+def test_date_added_fallback_excludes_later_joiners():
+    from backtest.membership import changes_from_date_added
+    tbl = pd.DataFrame({"Symbol": ["OLD", "NEWER"], "Security": ["a", "b"], "Date added": ["1990-01-01", "2024-12-23"]})
+    ch = changes_from_date_added([tbl])
+    m = Membership({"OLD", "NEWER"}, ch)
+    assert m("2024-06-01") == {"OLD"} and m("2025-01-01") == {"OLD", "NEWER"}

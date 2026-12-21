@@ -52,14 +52,41 @@ def parse_changes_table(tables: list[pd.DataFrame]) -> pd.DataFrame:
     raise ValueError(f"no S&P 500 changes table found; table headers seen: {headers}")
 
 
+def changes_from_date_added(tables: list[pd.DataFrame]) -> pd.DataFrame:
+    """Fallback when the page has no change table: today's list has a "Date added" column,
+    so each current member counts as joining on that date. This removes the "bought before
+    it joined" bias but cannot add back names that left the index."""
+    for tbl in tables:
+        cols = {str(c).strip().lower(): c for c in tbl.columns}
+        if "symbol" in cols and "date added" in cols:
+            out = pd.DataFrame({
+                "date": pd.to_datetime(tbl[cols["date added"]], errors="coerce"),
+                "added": [_ticker(v) for v in tbl[cols["symbol"]]],
+                "removed": [None] * len(tbl),
+            }).dropna(subset=["date"])
+            out["removed"] = pd.Series([None] * len(out), index=out.index, dtype=object)
+            return out.sort_values("date").reset_index(drop=True)
+    raise ValueError("no 'Date added' column found")
+
+
 def fetch_changes() -> pd.DataFrame:
+    """Change table if the page has one, else the "Date added" fallback. The result has
+    attrs["source"] set to "changes" or "date_added"."""
     import requests
 
     from data.universe import WIKI_URL
 
     resp = requests.get(WIKI_URL, headers={"User-Agent": "sp500-agent-research/1.0 (educational use)"}, timeout=20)
     resp.raise_for_status()
-    return parse_changes_table(pd.read_html(io.StringIO(resp.text)))
+    tables = pd.read_html(io.StringIO(resp.text))
+    try:
+        out = parse_changes_table(tables)
+        out.attrs["source"] = "changes"
+    except ValueError as exc:
+        logger.warning("%s - falling back to the 'Date added' column", exc)
+        out = changes_from_date_added(tables)
+        out.attrs["source"] = "date_added"
+    return out
 
 
 class Membership:

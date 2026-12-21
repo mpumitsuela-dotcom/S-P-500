@@ -65,6 +65,8 @@ VARIANTS: dict[str, dict[str, str]] = {
     "N4_N2_monthly": {**_NEW, "_freq": "M"},
     "N5_core50_plus_N2": {**_NEW, "SP500_CORE_WEIGHT": "0.50"},
     "N6_core70_plus_N2": {**_NEW, "SP500_CORE_WEIGHT": "0.70"},
+    "N7_core50_plus_N1": {**_NEW, "SP500_NUM_POSITIONS": "20", "SP500_MAX_POSITION_WEIGHT": "0.10",
+                          "SP500_WEIGHTING": "equal", "SP500_CORE_WEIGHT": "0.50"},
     "Z_check_index_fund_only": {**_NEW, "SP500_CORE_WEIGHT": "1.0"},  # sanity check: should track SPY
 }
 LEFT_INDEX_SECTOR = "Left the index (sector unknown)"
@@ -87,8 +89,8 @@ def load_or_fetch(years: int, cache: Path):
         removed = Membership(set(sector_map), changes).removed_since(pd.Timestamp(start))
         for s in removed:
             sector_map.setdefault(s, LEFT_INDEX_SECTOR)
-        print(f"Point-in-time membership: {len(changes)} index changes; {len(removed)} names that left the index added back",
-              flush=True)
+        print(f"Point-in-time membership from {changes.attrs.get('source', '?')}: {len(changes)} dated changes; "
+              f"{len(removed)} names that left the index added back", flush=True)
     except Exception as exc:  # the backtest still runs, with the old survivorship-biased universe
         print(f"WARNING: could not build point-in-time membership ({exc}); using today's members only", flush=True)
     symbols = sorted(sector_map)
