@@ -323,7 +323,7 @@ def build_daily_report(day: date, equity: float | None, positions: dict, prev_eq
         f"{len(sells)} sell(s) ({_money(sum(t.get('value') or 0 for t in sells))})"
     )
     lines += _session_lines(records)
-    for code in missed_sessions(records):
+    for code in missed_sessions(records, day):
         lines.append(f"- **{day.isoformat()} {SCHEDULED_SESSIONS[code]}:** DID NOT RUN — no runner started it (a technical fault, not a trading decision).")
     lines.append("")
 
@@ -439,12 +439,21 @@ def publish_issue(title: str, body: str, rel_path: str, label: str) -> None:
 SCHEDULED_SESSIONS = {"AM": "Morning rebalance", "PM": "Afternoon risk check"}
 
 
-def missed_sessions(records: list[dict]) -> list[str]:
+def is_early_close(day: date) -> bool:
+    """US market half days (1 PM ET close): the day after Thanksgiving, 24 Dec and 3 Jul
+    when they fall Mon-Thu. The afternoon risk check is deliberately not kicked then."""
+    if day.weekday() == 4 and day.month == 11 and 23 <= day.day <= 29:  # Friday after the fourth Thursday
+        return True
+    return day.weekday() <= 3 and (day.month, day.day) in {(12, 24), (7, 3)}
+
+
+def missed_sessions(records: list[dict], day: date | None = None) -> list[str]:
     """Scheduled sessions with no record at all for the day - i.e. no runner
     started them (a failed trigger, an outage), as opposed to one that ran and
-    found nothing to do."""
+    found nothing to do. On a half day the afternoon check is not expected."""
     ran = {r.get("session") for r in records if r.get("type") == "session"}
-    return [code for code in SCHEDULED_SESSIONS if code not in ran]
+    skip = {"PM"} if day is not None and is_early_close(day) else set()
+    return [code for code in SCHEDULED_SESSIONS if code not in ran and code not in skip]
 
 
 def _alert_missed(day: date, missed: list[str]) -> None:
@@ -516,7 +525,7 @@ def run_end_of_day(day: date, broker=None) -> int:
     daily_path.write_text(daily, encoding="utf-8")
 
     rc = 0
-    missed = missed_sessions(decisions.read_records(day, day))
+    missed = missed_sessions(decisions.read_records(day, day), day)
     if missed:
         logger.warning("Sessions that did not run today: %s", ", ".join(missed))
         _alert_missed(day, missed)

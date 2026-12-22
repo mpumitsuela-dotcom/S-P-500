@@ -263,3 +263,16 @@ def test_tie_with_the_index_is_worded_as_matched(report_dirs, monkeypatch):
     daily_report.run_end_of_day(date(2026, 9, 24), broker=FakeBroker(99_200.0))
     text = (report_dirs / "daily" / "2026-09-24.md").read_text()
     assert "the agent matched the index" in text and "by 0.00%" not in text
+
+
+def test_early_close_days_do_not_expect_the_afternoon_check():
+    from datetime import date
+
+    from execution.daily_report import is_early_close, missed_sessions
+
+    assert is_early_close(date(2026, 11, 27)) and is_early_close(date(2026, 12, 24))
+    assert not is_early_close(date(2026, 12, 25)) and not is_early_close(date(2026, 11, 20))
+    morning_only = [{"type": "session", "session": "AM"}]
+    assert missed_sessions(morning_only, date(2026, 12, 24)) == []
+    assert missed_sessions(morning_only, date(2026, 12, 23)) == ["PM"]
+    assert missed_sessions([{"type": "session", "session": "PM"}], date(2026, 12, 24)) == ["AM"]
